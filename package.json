@@ -1,0 +1,32 @@
+{
+  "name": "retailo-backend",
+  "module": "index.ts",
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch index.ts",
+    "start": "bun run index.ts",
+    "test": "NODE_ENV=test bun test tests/store.test.ts && NODE_ENV=test bun test tests/parts.test.ts && NODE_ENV=test bun test tests/new_pairing.test.ts && NODE_ENV=test bun test tests/rate_limit.test.ts",
+    "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck && bun run test"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "^26.6.5",
+    "@types/nodemailer": "^8.0.2",
+    "@types/web-push": "^3.6.4",
+    "mongodb-memory-server": "^11.3.0"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
+  },
+  "dependencies": {
+    "@hono/zod-validator": "^0.9.1",
+    "better-auth": "^1.7.25",
+    "hono": "^4.13.17",
+    "mongoose": "^9.12.1",
+    "nodemailer": "^10.5.0",
+    "sharp": "^0.35.5",
+    "web-push": "^4.0.0",
+    "zod": "^4.6.7"
+  }
+}

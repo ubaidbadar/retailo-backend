@@ -1,0 +1,47 @@
+# The store server on one machine: `docker compose up -d --build`. Settings are in .env (copy .env.example).
+# The web app is hosted separately (retailo-web); set CLIENT_ORIGIN in .env to its address.
+services:
+  mongo:
+    image: mongo:8
+    # A replica set of one: the app saves a bill, its stock and its khata together, which MongoDB only does in a replica set.
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - mongo:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status().ok } catch { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }).ok }"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+    restart: unless-stopped
+
+  app:
+    build: .
+    env_file: .env
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/store?replicaSet=rs0
+      BETTER_AUTH_URL: https://${DOMAIN}
+      CLIENT_ORIGIN: ${CLIENT_ORIGIN:-https://${DOMAIN}}
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Gets the https certificate by itself, once the domain points at this machine.
+  caddy:
+    image: caddy:2
+    command: ["caddy", "reverse-proxy", "--from", "${DOMAIN}", "--to", "app:3000"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy:/data
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  mongo:
+  uploads:
+  caddy:

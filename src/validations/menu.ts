@@ -1,0 +1,92 @@
+import { z } from 'zod';
+import { UNIT_VALUES } from '@shared/units';
+import { qtyField, rateField } from './order';
+
+const sizeFields = {
+  _id: z.string().optional(),
+  name: z.string().trim().max(40).default(''),
+  price: rateField,
+  minStock: z.coerce.number().min(0).max(1_000_000).optional(),
+  barcode: z.string().trim().max(60).nullish().transform((code) => code || undefined),
+  /** Only used by people who may see costs. */
+  cost: rateField.optional(),
+  /** What is on the shelf now; only when the size is new. Later it is counted or bought. */
+  stock: z.coerce.number().finite().min(0).max(1_000_000).optional(),
+};
+export const menuSizeSchema = z.object(sizeFields);
+
+const sizes = z
+  .array(menuSizeSchema)
+  .min(1, 'Add at least one price')
+  .max(100, 'Up to 100 sizes or colours in one product')
+  .superRefine((list, ctx) => {
+    const seen = new Set<string>();
+    list.forEach((size, index) => {
+      const key = size.name.toLowerCase();
+      if (list.length > 1 && !size.name) ctx.addIssue({ code: 'custom', path: [index, 'name'], message: 'Name this size or colour' });
+      else if (seen.has(key)) ctx.addIssue({ code: 'custom', path: [index, 'name'], message: 'Two sizes have this name' });
+      seen.add(key);
+    });
+    const codes = list.map((size) => size.barcode).filter(Boolean);
+    if (new Set(codes).size !== codes.length) ctx.addIssue({ code: 'custom', path: [0, 'barcode'], message: 'Two sizes have the same barcode' });
+  });
+
+export const menuItemSchema = z.object({
+  categoryId: z.string().min(1, 'Pick a category'),
+  name: z.string().trim().min(1, 'Enter the product name').max(80),
+  brand: z.string().trim().max(60).default(''),
+  unit: z.enum(UNIT_VALUES).default('pc'),
+  description: z.string().trim().max(200).default(''),
+  photo: z.string().optional().nullable(),
+  sizes,
+  hidden: z.boolean().default(false),
+});
+
+/** Editing changes only the fields sent: no defaults, so a rename does not clear anything or unhide it. */
+export const menuItemUpdateSchema = z.object({
+  categoryId: z.string().min(1, 'Pick a category').optional(),
+  name: z.string().trim().min(1, 'Enter the product name').max(80).optional(),
+  brand: z.string().trim().max(60).optional(),
+  unit: z.enum(UNIT_VALUES).optional(),
+  description: z.string().trim().max(200).optional(),
+  photo: z.string().optional().nullable(),
+  sizes: sizes.optional(),
+  hidden: z.boolean().optional(),
+});
+
+export const menuPrioritySchema = z.object({
+  priority: z.coerce.number().int().min(1, 'Priority must be at least 1').max(10000),
+});
+
+export const menuCategorySchema = z.object({
+  name: z.string().trim().min(1, 'Enter the category name').max(40),
+  priority: z.coerce.number().int().min(1, 'Priority must be at least 1').max(10000).optional(),
+});
+
+export const menuCategoryUpdateSchema = menuCategorySchema.partial();
+
+/** Counting the shelf: how many there really are. */
+export const stockCountSchema = z.object({
+  counts: z
+    .array(z.object({ itemId: z.string().min(1), sizeId: z.string().min(1), counted: z.union([z.literal(0), qtyField]) }))
+    .min(1, 'Count at least one product')
+    .max(500),
+  note: z.string().trim().max(200).optional().nullable(),
+});
+
+export const bulkMenuSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        category: z.string().trim().min(1).max(40),
+        name: z.string().trim().min(1).max(80),
+        brand: z.string().trim().max(60).default(''),
+        unit: z.enum(UNIT_VALUES).default('pc'),
+        sizes,
+      })
+    )
+    .min(1)
+    .max(1000),
+});
+
+export default menuItemSchema;
