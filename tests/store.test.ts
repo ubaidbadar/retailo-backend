@@ -216,6 +216,23 @@ describe('products', () => {
     expect(JSON.stringify(log)).toContain('and 98 more');
   });
 
+  it('keeps the filters of a category and what a product says for them', async () => {
+    const filters = [{ key: 'company', label: 'Company', on: true }, { key: 'colour', label: 'Colour', on: false }, { key: 'size', label: 'Watt', on: true }, { key: 'xholder', label: 'Holder', on: true }];
+    const bulbs = await ok(owner, 'POST', '/menu/categories', { name: 'LED bulbs', filters });
+    expect(bulbs.filters).toEqual(filters);
+    const saved = async () => ((await ok(owner, 'GET', '/menu')).categories as Json[]).find((entry) => entry._id === bulbs._id)!;
+    // An app from before filters sends only the name: they stay.
+    await ok(owner, 'PATCH', `/menu/categories/${bulbs._id}`, { name: 'Bulbs' });
+    expect(await saved()).toMatchObject({ name: 'Bulbs', filters });
+    for (const bad of [[{ key: 'size', label: 'Watt', on: true }, { key: 'xa', label: 'watt', on: true }], [{ key: 'size', label: ' ', on: true }], [{ key: '$bad', label: 'A', on: true }]])
+      expect((await call(owner, 'PATCH', `/menu/categories/${bulbs._id}`, { filters: bad })).status).toBe(400);
+
+    const bulb = await ok(owner, 'POST', '/menu/items', { categoryId: bulbs._id, name: 'LED Bulb', sizes: [{ name: '12W', price: 480 }], details: [{ key: 'xholder', value: ' Pin ' }, { key: 'xother', value: '' }] });
+    expect(bulb.details).toEqual([{ key: 'xholder', value: 'Pin' }]);
+    expect((await ok(owner, 'PATCH', `/menu/items/${bulb._id}`, { name: 'LED Bulb 2' })).details).toEqual([{ key: 'xholder', value: 'Pin' }]);
+    expect((await ok(owner, 'PATCH', `/menu/items/${bulb._id}`, { details: [] })).details).toBeUndefined();
+  });
+
   it('takes a product with a history off sale instead of deleting it', async () => {
     const sold = await product('Has history');
     expect(await ok(owner, 'DELETE', `/menu/items/${sold.itemId}`)).toEqual({ hidden: true });

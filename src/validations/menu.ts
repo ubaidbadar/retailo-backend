@@ -42,6 +42,13 @@ const sizes = z
     if (new Set(codes).size !== codes.length) ctx.addIssue({ code: 'custom', path: [0, 'barcode'], message: 'Two sizes have the same barcode' });
   });
 
+const filterKey = z.string().regex(/^[a-z][a-z0-9]{0,30}$/, 'Unknown filter');
+/** Values of the owner's own filters; an empty one is simply not there. */
+const details = z
+  .array(z.object({ key: filterKey, value: z.string().trim().max(40) }))
+  .max(20)
+  .transform((list) => list.filter((entry) => entry.value));
+
 export const menuItemSchema = z.object({
   categoryId: z.string().min(1, 'Pick a category'),
   name: z.string().trim().min(1, 'Enter the product name').max(80),
@@ -50,6 +57,7 @@ export const menuItemSchema = z.object({
   description: z.string().trim().max(200).default(''),
   photo: z.string().optional().nullable(),
   sizes,
+  details: details.optional(),
   hidden: z.boolean().default(false),
 });
 
@@ -62,6 +70,7 @@ export const menuItemUpdateSchema = z.object({
   description: z.string().trim().max(200).optional(),
   photo: z.string().optional().nullable(),
   sizes: sizes.optional(),
+  details: details.optional(),
   hidden: z.boolean().optional(),
 });
 
@@ -72,6 +81,17 @@ export const menuPrioritySchema = z.object({
 export const menuCategorySchema = z.object({
   name: z.string().trim().min(1, 'Enter the category name').max(40),
   priority: z.coerce.number().int().min(1, 'Priority must be at least 1').max(10000).optional(),
+  filters: z
+    .array(z.object({ key: filterKey, label: z.string().trim().min(1, 'Name this filter').max(20), on: z.boolean() }))
+    .max(12, 'Up to 12 filters in one category')
+    .superRefine((list, ctx) => {
+      for (const field of ['key', 'label'] as const) {
+        const values = list.map((entry) => entry[field].toLowerCase());
+        const twice = values.findIndex((value, index) => values.indexOf(value) !== index);
+        if (twice >= 0) ctx.addIssue({ code: 'custom', path: [twice, 'label'], message: 'Two filters have this name' });
+      }
+    })
+    .optional(),
 });
 
 export const menuCategoryUpdateSchema = menuCategorySchema.partial();

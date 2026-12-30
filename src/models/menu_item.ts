@@ -37,6 +37,8 @@ export interface IMenuItem {
   photo?: string;
   photoSizes?: IPhotoSizes;
   sizes: IMenuSize[];
+  /** The category's own filters for this product: Holder is Pin. */
+  details?: { key: string; value: string }[];
   /** Not sold any more. Old bills, purchases and stock history keep pointing at it. */
   hidden: boolean;
   createdAt?: Date;
@@ -69,6 +71,7 @@ const MenuItemSchema = new Schema<IMenuItem>(
     photo: { type: String },
     photoSizes: { type: PhotoSizesSchema },
     sizes: { type: [MenuSizeSchema], default: [] },
+    details: { type: [{ _id: false, key: { type: String, required: true }, value: { type: String, required: true, trim: true } }], default: undefined },
     hidden: { type: Boolean, default: false },
   },
   jsonOptions

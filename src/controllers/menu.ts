@@ -46,6 +46,7 @@ function productJson(item: Product, seesCost: boolean) {
       barcode: size.barcode,
       ...(seesCost && { cost: size.cost }),
     })),
+    details: item.details?.length ? item.details.map(({ key, value }) => ({ key, value })) : undefined,
     hidden: item.hidden,
   };
 }
