@@ -74,6 +74,54 @@ describe('who may join', () => {
     expect((await ok(trader, 'GET', '/menu')).categories).toHaveLength(1);
   });
 
+  it('numbers bills in one running count that a new day does not restart', async () => {
+    const item = await product('Counted On');
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString();
+    const bill = (placedAt: string) => ok(owner, 'POST', '/orders', { items: [{ itemId: item.itemId, qty: 1, price: 100 }], clientId: id(), placedAt });
+    const before = await bill(day(2));
+    const after = await bill(day(0));
+    expect(before.dayKey).not.toBe(after.dayKey);
+    expect(after.dailyToken).toBe(before.dailyToken + 1);
+  });
+
+  it('refuses a bill with an emptied price', async () => {
+    const item = await product('Never Free');
+    expect(await refused(400, owner, 'POST', '/orders', { items: [{ itemId: item.itemId, qty: 1, price: 0 }], clientId: id() })).toContain('Never Free');
+  });
+
+  it('takes money given beyond the bill off the old khata, and gives it back when the bill is cancelled', async () => {
+    const item = await product('Paid Over');
+    const debtor = await ok(owner, 'POST', '/customers', { name: 'Paid Over Customer', phone: '0301 5550077' });
+    const balance = async () => (await ok(owner, 'GET', `/customers/${debtor._id}`)).khataBalance;
+    const khata = async () => (await ok(owner, 'GET', '/cash')).khata.cash ?? 0;
+    const bill = (paidNow: number) => ({ customerId: debtor._id, paymentStatus: 'khata', paidNow, items: [{ itemId: item.itemId, qty: 1, price: 100 }], clientId: id() });
+    await ok(owner, 'POST', '/orders', bill(0));
+    expect(await balance()).toBe(100);
+
+    const received = await khata();
+    const body = bill(500);
+    const over = await ok(owner, 'POST', '/orders', body);
+    expect(over).toMatchObject({ total: 100, paymentStatus: 'paid', khataPaid: 400 });
+    expect(await balance()).toBe(-300);
+    expect(await khata()).toBe(received + 400);
+    // Sent twice (a dropped answer), it counts once.
+    await ok(owner, 'POST', '/orders', body);
+    expect(await balance()).toBe(-300);
+
+    await ok(owner, 'POST', `/orders/${over._id}/cancel`, { reason: 'wrong_order' });
+    expect(await balance()).toBe(100);
+    expect(await khata()).toBe(received);
+  });
+
+  it('never deletes a customer who has bills or khata', async () => {
+    const item = await product('Bought Once');
+    const buyer = await ok(owner, 'POST', '/customers', { name: 'Paid In Full', phone: '0301 5550078' });
+    await ok(owner, 'POST', '/orders', { customerId: buyer._id, items: [{ itemId: item.itemId, qty: 1, price: 100 }], clientId: id() });
+    expect(await refused(400, owner, 'DELETE', `/customers/${buyer._id}`)).toContain('cannot be deleted');
+    const mistake = await ok(owner, 'POST', '/customers', { name: 'Saved By Mistake', phone: '0301 5550079' });
+    await ok(owner, 'DELETE', `/customers/${mistake._id}`);
+  });
+
   it('never opens an invitation to someone who only typed the invited address', async () => {
     const roles = (await ok(owner, 'GET', '/roles')) as unknown as Json[];
     const invitation = await ok(owner, 'POST', '/invitations', { channel: 'email', email: 'manager@store.test', roleIds: [roles.find((role) => role.key === 'manager')!._id] });
@@ -229,12 +277,13 @@ describe('bills', () => {
     await sell(salesman, [{ ...item, qty: 1, price: 100 }], { customerId: buyer._id, paymentStatus: 'khata' });
     expect((await ok(owner, 'GET', `/customers/${buyer._id}`)).khataBalance).toBe(400);
     const full = await sell(salesman, [{ ...item, qty: 1, price: 100 }], { customerId: buyer._id, paymentStatus: 'khata', paidNow: 500 });
-    expect(full.paymentStatus).toBe('paid');
-    expect((await ok(owner, 'GET', `/customers/${buyer._id}`)).khataBalance).toBe(400);
+    // Rs 100 pays this bill; the other Rs 400 clears what they owed.
+    expect(full).toMatchObject({ paymentStatus: 'paid', khataPaid: 400 });
+    expect((await ok(owner, 'GET', `/customers/${buyer._id}`)).khataBalance).toBe(0);
     await refused(400, salesman, 'POST', '/orders', { items: [{ ...item, qty: 1 }], paymentStatus: 'khata' });
     // A bill's khata line is undone by cancelling the bill, never on its own.
     const lines = (await ok(owner, 'GET', `/customers/${buyer._id}/khata`)) as unknown as Json[];
-    await refused(400, owner, 'POST', `/customers/${buyer._id}/khata/${lines[0]!._id}/reverse`);
+    await refused(400, owner, 'POST', `/customers/${buyer._id}/khata/${lines.find((line) => line.type === 'order')!._id}/reverse`);
   });
 });
 

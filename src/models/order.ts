@@ -82,6 +82,8 @@ export interface IOrder {
   payments?: { method: PaymentMethod | 'khata'; amount: number }[];
   paymentMethod?: 'cash' | 'card' | 'jazzcash' | 'easypaisa' | 'bank';
   paymentStatus: PaymentStatus;
+  /** Money given with this bill beyond its total: taken off the customer's khata as a payment of its own. */
+  khataPaid?: number;
   area?: string;
   address?: string;
   rider?: string;
@@ -176,6 +178,7 @@ const OrderSchema = new Schema<IOrder>(
     payments: { type: [new Schema({ method: { type: String, required: true }, amount: { type: Number, required: true, min: 1 } }, { _id: false })], default: undefined },
     paymentMethod: { type: String, enum: ['cash', 'card', 'jazzcash', 'easypaisa', 'bank'] },
     paymentStatus: { type: String, enum: PAYMENT_STATUSES, required: true, index: true },
+    khataPaid: { type: Number },
     area: { type: String },
     address: { type: String },
     rider: { type: String },

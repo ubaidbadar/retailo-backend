@@ -48,6 +48,12 @@ const app = new Hono();
 // Global Built-in Hono Middlewares
 app.use('*', timing());
 app.use('*', logger());
+// Photos and logos are shown by the web app, which may be hosted on another address than this server. Set after
+// secureHeaders (so written before it), which would keep them to this address only.
+app.use('/uploads/*', async (c, next) => {
+  await next();
+  c.res.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+});
 app.use('*', secureHeaders());
 const compression = compress();
 app.use('*', async (c, next) => {

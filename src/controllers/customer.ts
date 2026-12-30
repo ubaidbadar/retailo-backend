@@ -152,6 +152,10 @@ export async function deleteCustomer(c: Context) {
   if ((customer.khataBalance ?? 0) !== 0) {
     return c.json({ message: `${customer.name} has a khata balance. Settle it before deleting.` }, 400);
   }
+  // Their bills and khata are the store's records: only a record saved by mistake, with neither, may go.
+  if ((await Order.exists({ customerId: String(customer._id) })) || (await KhataEntry.exists({ customerId: String(customer._id) }))) {
+    return c.json({ message: `${customer.name} has bills or khata, so they cannot be deleted. Merge them into another record instead.` }, 400);
+  }
 
   await Customer.deleteOne({ _id: customer._id });
 

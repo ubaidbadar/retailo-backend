@@ -9,6 +9,7 @@ import MenuCategory from '../models/menu_category';
 import StockMove from '../models/stock_move';
 import AuditEntry from '../models/audit_entry';
 import Customer from '../models/customer';
+import KhataEntry from '../models/khata_entry';
 import type { PaymentMethod } from '../constants/payment_methods';
 import moveStock, { averageCost } from '../services/stock';
 import nextNumber from '../services/counter';
@@ -410,6 +411,8 @@ async function priceLines({ items, at, offline, mayChangePrice, mayQuickAdd, ses
 
     const listed = raw.price !== undefined && raw.price === priceAt(size, at) ? raw.price : size.price;
     const price = raw.price ?? listed;
+    // An emptied price box must never give goods away; something free is a discount.
+    if (price <= 0) throw httpError(400, `Enter the price of "${item.name}"`);
     if (price !== listed && priceKnown && !mayChangePrice) throw httpError(409, `The price of "${item.name}" is now Rs ${size.price}. Take it off the bill and add it again.`);
     lines.push({
       itemId: String(item._id),
@@ -445,6 +448,7 @@ export async function createOrder(c: Context) {
   const mayDiscount = await hasPermission(c, 'orders:discount');
   if (body.discount > 0 && !mayDiscount) return c.json({ message: 'You cannot give discounts' }, 403);
   const mayChangePrice = mayDiscount && (c.get('workplace') as Workplace | undefined)?.settings?.orderActions?.customPrices !== false;
+  const mayTakeKhata = await hasPermission(c, 'customers:khata');
   const mayQuickAdd = (await hasPermission(c, 'menu:quick_add')) || (await hasPermission(c, 'menu:update'));
 
   const placed = placedTime(body.placedAt);
@@ -462,6 +466,9 @@ export async function createOrder(c: Context) {
 
       const paidNow = body.paymentStatus === 'khata' ? Math.min(body.paidNow, totals.total) : totals.total;
       const owed = totals.total - paidNow;
+      // More than the bill was handed over: the rest is a payment on what the customer already owed (or their advance).
+      const khataPaid = body.paymentStatus === 'khata' ? body.paidNow - paidNow : 0;
+      if (khataPaid && !mayTakeKhata) throw httpError(403, `You cannot take khata payments. Enter at most Rs ${totals.total} as paid now.`);
       const paymentStatus = owed > 0 ? 'khata' : 'paid';
       const payments = owed > 0 && paidNow > 0 ? [{ method: body.paymentMethod, amount: paidNow }, { method: 'khata' as const, amount: owed }] : undefined;
 
@@ -485,6 +492,7 @@ export async function createOrder(c: Context) {
             payments,
             paymentMethod: body.paymentMethod,
             paymentStatus,
+            khataPaid: khataPaid || undefined,
             area: body.area || undefined,
             address: body.address || undefined,
             rider: body.rider || undefined,
@@ -501,6 +509,9 @@ export async function createOrder(c: Context) {
         await moveStock({ itemId: item.itemId, sizeId: item.sizeId!, qty: -item.qty, type: 'sale', orderId, line, ref: `Bill #${dailyToken}`, dayKey: day, byName: user?.name, session });
       }
       await recordCustomerOrder(saved!, user?.name, session);
+      if (khataPaid) {
+        await applyKhata({ customerId: customerId!, delta: -khataPaid, type: 'payment', method: body.paymentMethod, dayKey: day, orderToken: dailyToken, orderId, note: `Given with bill #${dailyToken}`, byName: user?.name, session });
+      }
       return { order: saved!, added };
     });
 
@@ -525,7 +536,7 @@ export async function createOrder(c: Context) {
     action: 'order.created',
     actor: auditActor(c),
     target: { type: 'order', id: String(order._id), label: `#${order.dailyToken}` },
-    changes: { after: { total: order.total, dailyToken: order.dailyToken, ...(order.discount && { discount: order.discount }), ...(priceOverrides.length && { lines: priceOverrides }) } },
+    changes: { after: { total: order.total, dailyToken: order.dailyToken, ...(order.discount && { discount: order.discount }), ...(order.khataPaid && { khataPaid: order.khataPaid }), ...(priceOverrides.length && { lines: priceOverrides }) } },
   };
   await logAudit(entry);
   return c.json({ ...order.toObject(), entries: [{ _id: `${order._id}-created`, ...entry, at: order.createdAt || new Date().toISOString() }] }, 201);
@@ -657,6 +668,13 @@ export async function cancelOrder(c: Context) {
         await applyKhata({ customerId: order.customerId, delta: -owed, type: 'reversal', orderToken: order.dailyToken, orderId: String(order._id), note: `Bill #${order.dailyToken} cancelled`, byName: user?.name, session, alsoInc: undo });
       } else {
         await Customer.updateOne({ _id: order.customerId }, { $inc: undo }, { session });
+      }
+      // What was handed over beyond the bill goes back too, unless someone already took that payment back.
+      const extra = order.khataPaid
+        ? await KhataEntry.findOneAndUpdate({ customerId: order.customerId, orderId: String(order._id), type: 'payment', reversedAt: { $exists: false } }, { $set: { reversedAt: new Date().toISOString() } }, { session })
+        : null;
+      if (extra) {
+        await applyKhata({ customerId: order.customerId, delta: -extra.amount, type: 'reversal', method: extra.method, dayKey: order.dayKey, orderToken: order.dailyToken, orderId: String(order._id), note: `Bill #${order.dailyToken} cancelled`, byName: user?.name, session });
       }
     }
     return order;
