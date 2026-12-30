@@ -6,7 +6,7 @@ import { transferOwnershipSchema } from '../validations/restaurant_owner';
 import requireWeb from '../middlewares/require_web';
 import requireFreshSession from '../middlewares/require_fresh_session';
 
-/** One installation is one store: it is set up once, and cannot be deleted from the app. */
+/** The stores a person owns or works at. Anyone signed in can make their own; it cannot be deleted from the app. */
 const restaurantRouter = new Hono();
 
 restaurantRouter.get('/restaurants', requireWeb, restaurantController.list);

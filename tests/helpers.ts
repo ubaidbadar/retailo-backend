@@ -24,16 +24,16 @@ export interface Person {
   userId: string;
 }
 
-export async function signUp(email: string, name: string, headers: Record<string, string> = {}) {
+export async function signUp(email: string, name: string) {
   return app.request('/api/v1/auth/sign-up/email', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...headers },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, name, password: 'StrongPassword123!' }),
   });
 }
 
-export async function person(email: string, name: string, headers: Record<string, string> = {}): Promise<Person> {
-  const res = await signUp(email, name, headers);
+export async function person(email: string, name: string): Promise<Person> {
+  const res = await signUp(email, name);
   expect(res.status).toBe(200);
   return { cookie: res.headers.get('set-cookie') ?? '', userId: ((await res.json()) as Json).user.id };
 }
@@ -74,7 +74,7 @@ export async function hire(owner: Person, email: string, name: string, roleKey: 
   const roles = (await ok(owner, 'GET', '/roles')) as unknown as Json[];
   const invitation = await ok(owner, 'POST', '/invitations', { channel: 'email', email, roleIds: [roles.find((role) => role.key === roleKey)!._id], branchScope: 'all' });
   const token = invitation.inviteUrl.split('/invite/')[1] as string;
-  const who = await person(email, name, { 'x-invite-token': token });
+  const who = await person(email, name);
   await ok(who, 'POST', `/invitations/accept/${token}`);
   return who;
 }

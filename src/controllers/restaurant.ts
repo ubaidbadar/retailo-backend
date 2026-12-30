@@ -54,9 +54,6 @@ export async function onboarding(c: Context) {
     logo?: string | null;
   };
 
-  // One installation is one store.
-  if (await runWithoutTenant(() => Restaurant.exists({}))) throw httpError(403, 'This store is already set up. Ask its owner to invite you.');
-
   // The logo is uploaded under the new restaurant's folder before anything is saved, so a bad image leaves no half-made restaurant.
   const restaurantId = String(new Restaurant()._id);
   const uploaded = logoDataUrl ? await uploadDataUrlToCloudflare(logoDataUrl, `r_${restaurantId}/logos`) : undefined;

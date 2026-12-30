@@ -11,7 +11,7 @@ import { toObjectId } from '../utils/auth_users';
 import { enterWorkplace, loadWorkplace, sessionWorkplace, toMe, type Workplace } from '../utils/workplace';
 
 export interface AuthContextVariables {
-  user?: { id: string; name: string; email: string; image?: string | null };
+  user?: { id: string; name: string; email: string; emailVerified?: boolean; image?: string | null };
   session?: { token: string; userId: string; activeRestaurantId?: string | null; activeBranchId?: string | null };
   membership?: IStaffMember;
   device?: IDevice;
@@ -60,7 +60,7 @@ export async function authGuard(c: Context, next: Next) {
   const signedIn = sessionResult.response;
   if (signedIn?.user) {
     const { user, session } = signedIn;
-    c.set('user', { id: user.id, name: user.name, email: user.email, image: user.image });
+    c.set('user', { id: user.id, name: user.name, email: user.email, emailVerified: user.emailVerified === true, image: user.image });
     c.set('session', session);
     c.set('via', 'web');
 

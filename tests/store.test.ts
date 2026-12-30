@@ -5,7 +5,7 @@ import StockMove from '../src/models/stock_move';
 import MenuItem from '../src/models/menu_item';
 import dayKey from '../src/utils/day_key';
 import { runWithoutTenant } from '../src/middlewares/tenant_context';
-import { call, hire, ok, openStore, person, refused, signUp, startDatabase, stopDatabase, type Json, type Person } from './helpers';
+import { call, hire, ok, openStore, person, refused, startDatabase, stopDatabase, type Json, type Person } from './helpers';
 
 let owner: Person;
 let salesman: Person;
@@ -29,15 +29,59 @@ const sell = (who: Person, items: Json[], more: Json = {}) => ok(who, 'POST', '/
 const customer = (name: string, phone: string) => ok(owner, 'POST', '/customers', { name, phone });
 
 describe('who may join', () => {
-  it('lets nobody make an account without an invitation once the store has an owner', async () => {
-    const res = await signUp('stranger@store.test', 'Stranger');
-    expect(res.status).toBe(403);
-    expect((await signUp('stranger@store.test', 'Stranger', { 'x-invite-token': 'wrong-token' })).status).toBe(403);
+  it('lets anyone sign up and open a store of their own, apart from every other store', async () => {
+    const phone = '0301 5550001';
+    const mine = await product('Only In The First Store');
+    await customer('Shared Phone', phone);
+    const sold = await sell(owner, [{ itemId: mine.itemId, qty: 1, price: 100 }]);
+
+    const other = await person('second@store.test', 'Second Owner');
+    expect((await call(other, 'GET', '/menu')).status).not.toBe(200);
+    const opened = await ok(other, 'POST', '/onboarding', { name: 'Second Store', branchName: 'Main' });
+    expect(opened.me.workplace.restaurant.name).toBe('Second Store');
+
+    // Nothing of the first store shows, whichever way it is asked for.
+    expect((await ok(other, 'GET', '/menu')).items).toEqual([]);
+    expect(await ok(other, 'GET', '/orders')).toEqual([]);
+    for (const path of ['/customers', '/suppliers', '/purchases', '/cash', '/orders/history', '/members', '/audit-log', '/khata']) {
+      const res = await call(other, 'GET', path);
+      expect(await res.text()).not.toMatch(/Only In The First Store|Shared Phone|owner@store\.test|sales@store\.test/);
+    }
+    expect((await call(other, 'GET', `/orders/${sold._id}`)).status).toBe(404);
+    expect((await call(other, 'POST', `/orders/${sold._id}/cancel`, { reason: 'mistake' })).status).toBeGreaterThanOrEqual(400);
+    expect((await call(other, 'PATCH', `/menu/items/${mine.itemId}`, { name: 'Taken' })).status).toBe(404);
+    expect((await call(other, 'POST', '/orders', { items: [{ itemId: mine.itemId, qty: 1, price: 100 }] })).status).toBeGreaterThanOrEqual(400);
+    // Naming the other store outright does not open it either.
+    expect((await call(other, 'POST', '/me/workplace', { restaurantId: (await ok(owner, 'GET', '/me')).workplace.restaurant._id })).status).toBeGreaterThanOrEqual(400);
+
+    // The same phone number and the first bill number are free in each store, and the first store is untouched.
+    await ok(other, 'POST', '/customers', { name: 'Another', phone });
+    const first = await ok(other, 'POST', '/orders', { items: [{ newItem: { name: 'Hinge' }, qty: 1, price: 50 }], clientId: id() });
+    expect(first.dailyToken).toBe(1);
+    expect(JSON.stringify(await ok(owner, 'GET', '/menu'))).not.toContain('Hinge');
+    expect((await ok(owner, 'GET', `/orders/${sold._id}`)).status).toBe('completed');
   });
 
-  it('is set up only once', async () => {
-    await refused(403, owner, 'POST', '/onboarding', { name: 'Second', branchName: 'Main' });
-    expect(await ok(null, 'GET', '/public/store')).toMatchObject({ ready: true, name: 'Test Store' });
+  it('lets one person have several stores and switch between them', async () => {
+    const trader = await person('trader@store.test', 'Trader');
+    const one = await ok(trader, 'POST', '/onboarding', { name: 'Paints', branchName: 'Main' });
+    await ok(trader, 'POST', '/menu/categories', { name: 'In Paints' });
+    await ok(trader, 'POST', '/onboarding', { name: 'Taps', branchName: 'Main' });
+    expect((await ok(trader, 'GET', '/menu')).categories).toEqual([]);
+    const me = await ok(trader, 'POST', '/me/workplace', { restaurantId: one.restaurantId });
+    expect(me.workplace.restaurant.name).toBe('Paints');
+    expect(me.restaurants.map((store: Json) => store.name).sort()).toEqual(['Paints', 'Taps']);
+    expect((await ok(trader, 'GET', '/menu')).categories).toHaveLength(1);
+  });
+
+  it('never opens an invitation to someone who only typed the invited address', async () => {
+    const roles = (await ok(owner, 'GET', '/roles')) as unknown as Json[];
+    const invitation = await ok(owner, 'POST', '/invitations', { channel: 'email', email: 'manager@store.test', roleIds: [roles.find((role) => role.key === 'manager')!._id] });
+    const pretender = await person('manager@store.test', 'Pretender');
+    expect(await ok(pretender, 'GET', '/my-invitations')).toEqual([]);
+    await refused(403, pretender, 'POST', `/my-invitations/${invitation._id}/accept`);
+    // The link itself, which only the invited person was sent, works.
+    await ok(pretender, 'POST', `/invitations/accept/${invitation.inviteUrl.split('/invite/')[1]}`);
   });
 
   it('has no restaurant parts left open', async () => {
@@ -373,8 +417,4 @@ describe('the receipt’s QR page', () => {
     expect(page).not.toContain('555');
     expect((await app.request('/v/aaaaaaaaaaaaaaaaaaaaaa')).status).toBe(404);
   });
-});
-
-it('keeps the helpers honest', async () => {
-  await expect(person('nobody@store.test', 'Nobody')).rejects.toThrow();
 });

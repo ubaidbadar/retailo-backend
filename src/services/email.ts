@@ -6,7 +6,7 @@ const port = parseInt(process.env.SMTP_PORT || '587', 10);
 const secure = process.env.SMTP_SECURE === 'true';
 const user = process.env.SMTP_USER;
 const pass = process.env.SMTP_PASS;
-const defaultFrom = process.env.SMTP_FROM || `"Store app" <${user || 'no-reply@localhost'}>`;
+const defaultFrom = process.env.SMTP_FROM || `"Retailo" <${user || 'no-reply@localhost'}>`;
 
 let transporterInstance: Transporter | null = null;
 
@@ -125,7 +125,7 @@ function emailLayout({ preheader, art, heading, body, details, code, buttonLabel
       <tr><td align="center" style="padding-bottom:20px;">
         <a href="${origin}" style="text-decoration:none;font-family:${FONT};font-size:18px;font-weight:700;color:${INK};">
           <img src="${origin}/pwa-64.png" width="28" height="28" alt="" style="vertical-align:middle;border-radius:8px;border:0;" />
-          <span style="vertical-align:middle;padding-left:8px;">Store app</span>
+          <span style="vertical-align:middle;padding-left:8px;">Retailo</span>
         </a>
       </td></tr>
       <tr><td style="background:#FFFFFF;border-radius:16px;border:1px solid #E5E7EB;padding:32px 32px 28px;font-family:${FONT};" align="center">
@@ -143,7 +143,7 @@ function emailLayout({ preheader, art, heading, body, details, code, buttonLabel
         <p style="margin:16px 0 0;padding-top:16px;border-top:1px solid #F1F3F6;font-size:12px;line-height:18px;color:${MUTED};">Button not working? Open this link:<br /><a href="${link}" style="color:${PRIMARY};word-break:break-all;">${link}</a></p>
       </td></tr>
       <tr><td align="center" style="padding:20px 8px 0;font-family:${FONT};font-size:12px;line-height:18px;color:#9CA3AF;">
-        Sent by your store's own app
+        Sent by Retailo
       </td></tr>
     </table>
   </td></tr>

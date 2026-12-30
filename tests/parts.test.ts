@@ -6,7 +6,7 @@ import Order from '../src/models/order';
 import WhatsAppConnection from '../src/models/whatsapp_connection';
 import { runWithTenant } from '../src/middlewares/tenant_context';
 import { encryptWhatsAppToken } from '../src/utils/whatsapp_crypto';
-import { call, hire, ok, openStore, refused, signUp, startDatabase, stopDatabase, type Json, type Person } from './helpers';
+import { call, hire, ok, openStore, refused, startDatabase, stopDatabase, type Json, type Person } from './helpers';
 
 // The parts kept from Restora, as this store uses them: sign-in, terminals, printing and WhatsApp.
 
@@ -47,21 +47,8 @@ function google(email: string) {
 }
 
 describe('sign-in', () => {
-  it('asks the first owner for the setup code', async () => {
-    process.env.SETUP_CODE = 'blue-pipe-42';
-    expect((await signUp('owner@store.test', 'Owner')).status).toBe(403);
-    expect((await signUp('owner@store.test', 'Owner', { 'x-setup-code': 'blue-pipe-43' })).status).toBe(403);
-    expect((await google('stranger@gmail.com')).status).not.toBe(200);
-    expect((await signUp('early@store.test', 'Owner', { 'x-setup-code': 'blue-pipe-42' })).status).toBe(200);
-    delete process.env.SETUP_CODE;
-    // Start again without anyone, for the rest of the tests.
-    const mongoose = (await import('mongoose')).default;
-    await mongoose.connection.db!.collection('user').deleteMany({});
+  it('shows a confirmed Google email the invitations sent to it', async () => {
     owner = await openStore();
-  });
-
-  it('lets a Google account in only when its email was invited', async () => {
-    expect((await google('stranger@gmail.com')).status).not.toBe(200);
     const roles = (await ok(owner, 'GET', '/roles')) as unknown as Json[];
     expect(roles.map((role) => role.key).sort()).toEqual(['manager', 'owner', 'salesman']);
     await ok(owner, 'POST', '/invitations', { channel: 'email', email: 'invited@gmail.com', roleIds: [roles.find((role) => role.key === 'manager')!._id] });

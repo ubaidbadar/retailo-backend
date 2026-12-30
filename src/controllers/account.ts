@@ -134,7 +134,7 @@ export async function deleteAccount(c: Context) {
   if (activeOwnedRestaurants.length > 0) {
     const names = activeOwnedRestaurants.map((r) => r.name).join(', ');
     return c.json(
-      { message: `You are the owner of ${names}. Transfer ownership or delete the store first.` },
+      { message: `You are the owner of ${names}. Hand over the store to someone else first.` },
       400
     );
   }

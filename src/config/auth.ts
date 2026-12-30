@@ -4,11 +4,11 @@ import { deviceAuthorization } from 'better-auth/plugins';
 import { setSessionCookie } from 'better-auth/cookies';
 import { emailOTP } from 'better-auth/plugins/email-otp';
 import { multiSession } from 'better-auth/plugins/multi-session';
-import { APIError, createAuthMiddleware } from 'better-auth/api';
+import { createAuthMiddleware } from 'better-auth/api';
 import mongoose from 'mongoose';
 import allowedOrigins from '../constants/allowed_origins';
 import { isSmtpConfigured, sendAccountEmail } from '../services/email';
-import maySignUp from '../utils/may_sign_up';
+import appOrigin from '../utils/app_origin';
 import { sessionWorkplace, toMe } from '../utils/workplace';
 
 /** Answers that start a sign-in also carry `me`, so the app has everything without a second request. */
@@ -40,6 +40,13 @@ function authSecret(): string {
   return DEV_SECRET;
 }
 
+/** The page an emailed link ends on (callbackURL, e.g. "/") is in the web app, which may be hosted apart from this server. */
+function backToApp(url: string): string {
+  const link = new URL(url);
+  link.searchParams.set('callbackURL', new URL(link.searchParams.get('callbackURL') || '/', appOrigin()).toString());
+  return link.toString();
+}
+
 /** A one-time code from the emailOTP plugin, which checks it later. */
 const makeCode = (email: string, type: 'forget-password' | 'email-verification') =>
   (getAuth().api as unknown as { createVerificationOTP: (input: { body: { email: string; type: string } }) => Promise<string> }).createVerificationOTP({ body: { email, type } });
@@ -52,15 +59,15 @@ function createAuth() {
     database: mongodbAdapter(db, { transaction: false }) as unknown as BetterAuthOptions['database'],
     // The client calls /api/v1/auth/* through its axios base URL.
     basePath: '/api/v1/auth',
-    // The app's public address, not the API port: links in emails go to <app>/api/v1/auth/…, which the app
-    // forwards to this server, and the redirect after (e.g. callbackURL "/") then lands in the app.
+    // This server's own address: links in emails come here first, and backToApp then sends them on to the app.
     baseURL: process.env.BETTER_AUTH_URL || allowedOrigins[0],
     secret: authSecret(),
     trustedOrigins: allowedOrigins,
     emailAndPassword: {
       enabled: true,
-      // With email set up (SMTP), nobody signs in until they confirm their address. Without it no code could arrive, and
-      // the setup code or invitation link that sign-up asks for is the proof instead (see may_sign_up).
+      // Anyone may sign up; each person makes their own store or joins one by invitation. With email set up (SMTP),
+      // nobody signs in until they confirm their address. Without it no code could arrive, so an unconfirmed address
+      // never opens an invitation by itself: that takes the invitation's link (see listMyInvitations).
       requireEmailVerification: isSmtpConfigured() && process.env.NODE_ENV !== 'test',
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: CODE_LIFETIME,
@@ -69,13 +76,13 @@ function createAuth() {
         const code = await makeCode(user.email, 'forget-password');
         await sendAccountEmail({
           to: user.email,
-          subject: `${code} is your store app password reset code`,
+          subject: `${code} is your Retailo password reset code`,
           art: 'reset',
           heading: 'Reset your password',
-          body: 'Someone asked to reset the password of your store app account. If it was you, enter this code in the store app to choose a new one.',
+          body: 'Someone asked to reset the password of your Retailo account. If it was you, enter this code in Retailo to choose a new one.',
           code,
           buttonLabel: 'Or choose a new password here',
-          url,
+          url: backToApp(url),
           note: 'The code and the link work for 10 minutes. Did not ask for this? Ignore this email; your password stays the same.',
         });
       },
@@ -91,14 +98,14 @@ function createAuth() {
         const code = await makeCode(user.email, 'email-verification');
         await sendAccountEmail({
           to: user.email,
-          subject: `${code} is your store app code`,
+          subject: `${code} is your Retailo code`,
           art: 'verify',
           heading: 'Confirm your email',
-          body: 'Enter this code in the store app to confirm your email and start using it.',
+          body: 'Enter this code in Retailo to confirm your email and start using it.',
           code,
           buttonLabel: 'Or confirm with one tap',
-          url,
-          note: 'The code and the link work for 10 minutes. Did not sign up? You can ignore this email.',
+          url: backToApp(url),
+          note: 'The code and the link work for 10 minutes. Did not sign up for Retailo? You can ignore this email.',
         });
       },
     },
@@ -118,11 +125,7 @@ function createAuth() {
       user: {
         create: {
           // An account is bound to its email (invitations), so one made by Google needs Google to have confirmed it.
-          before: async (user, ctx) => {
-            if (ctx?.path !== '/sign-up/email' && !user.emailVerified) return false;
-            const refused = await maySignUp(user.email, Boolean(user.emailVerified), ctx?.headers ?? undefined);
-            if (refused) throw new APIError('FORBIDDEN', { message: refused });
-          },
+          before: async (user, ctx) => (ctx?.path === '/sign-up/email' || user.emailVerified ? undefined : false),
         },
       },
     },

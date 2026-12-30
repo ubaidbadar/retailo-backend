@@ -1,6 +1,6 @@
 # Retailo Backend
 
-The server for one store's counter, stock, purchases, khata and cash book. Made from Restora: the same sign-in, roles, shared counters, customers, khata, offline work, printing and Windows app. What was a dish is now a product with stock, and an order is now a bill.
+The server for a store's counter, stock, purchases, khata and cash book. Made from Restora: the same sign-in, roles, shared counters, customers, khata, offline work, printing and Windows app. What was a dish is now a product with stock, and an order is now a bill.
 
 Bun, Hono, MongoDB. The other parts are in their own repositories, like Restora:
 
@@ -20,22 +20,24 @@ bun install && cp .env.example .env   # NODE_ENV=development, PORT=5001, both ad
 bun run dev
 ```
 
-`BETTER_AUTH_SECRET` and `SETUP_CODE` in `.env` need a value. Then run retailo-web and open http://localhost:3000.
+`BETTER_AUTH_SECRET` in `.env` needs a value. Then run retailo-web and open http://localhost:3000.
 
 ## Put it online
 
 One small Linux server (2 GB memory) with Docker, and a domain pointing at it:
 
 ```bash
-cp .env.example .env   # DOMAIN, CLIENT_ORIGIN (the web app's address), a long random secret, a setup code
+cp .env.example .env   # DOMAIN, CLIENT_ORIGIN (the web app's address), a long random secret
 docker compose up -d --build
 ```
 
-Host retailo-web wherever you like, built with `VITE_API_URL` set to this server's address. Open the web app, choose **Create an account** and type the setup code. That account is the owner. Nobody else can sign up without an invitation from Settings › Staff.
+Host retailo-web wherever you like, built with `VITE_API_URL` set to this server's address. Host it under the same domain as this server (for example `app.example.com` and `api.example.com`): on two different domains browsers do not keep the sign-in.
+
+Anyone can create an account and set up their own store. Each store sees only its own data. Staff join a store by an invitation from Settings › Staff.
 
 Photos and the logo are kept on the server. To keep them on Cloudflare R2, fill in the `R2_` settings.
 
-**Email is optional.** Without it, copy the invitation link and send it yourself; a password reset code is printed in the server's log (`docker compose logs app`). With the `SMTP_` settings both are emailed. Every setting is explained in `.env.example`.
+**Set up email before opening sign-up to people** (the `SMTP_` settings; Brevo works). New accounts then confirm their address with an emailed code, and invitations and password reset codes are emailed too. Without it addresses are not checked, invitation links have to be copied and sent by hand, and reset codes are only printed in the server's log (`docker compose logs app`). Every setting is explained in `.env.example`.
 
 **Back up every night**, and keep the copy on another machine:
 
@@ -68,4 +70,4 @@ bun run check   # types and tests, on a real MongoDB it downloads
 
 - The code keeps Restora's names: `Order` is a bill, `MenuItem` a product, `restaurant` the store. Only what people read was changed.
 - `shared/` is the same here and in retailo-web. Change both, and the copy in retailo-pc/web.
-- One installation is one store. The branch and restaurant ids stay in the data, so a second shop can be added later.
+- One installation holds many stores, kept apart by `restaurantId` (src/models/plugins/tenant_plugin.ts). Each store has one branch.

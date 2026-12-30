@@ -411,14 +411,18 @@ export async function acceptInvitation(c: Context) {
   return join(c, { token: c.req.param('token') });
 }
 
-/** Joining from /restaurants, where invitations sent to the person's email are listed. */
+/**
+ * Joining from the list of invitations sent to the person's email. Anyone can sign up with any address, so only a
+ * confirmed one counts; without email set up, the invitation's own link is the way in.
+ */
 export async function acceptMyInvitation(c: Context) {
+  if (!c.get('user').emailVerified) return c.json({ message: 'Open the invitation link you were sent to join.' }, 403);
   return join(c, { _id: c.req.param('id'), email: c.get('user').email.toLowerCase() });
 }
 
 export async function listMyInvitations(c: Context) {
   const user = c.get('user');
-  if (!user?.email) {
+  if (!user?.email || !user.emailVerified) {
     return c.json([]);
   }
 

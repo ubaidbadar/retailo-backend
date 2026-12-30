@@ -73,8 +73,6 @@ app.use(
       'Content-Type',
       'Authorization',
       'x-device-token',
-      'x-setup-code',
-      'x-invite-token',
     ],
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     exposeHeaders: ['Content-Length'],
