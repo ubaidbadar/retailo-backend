@@ -170,6 +170,52 @@ describe('products', () => {
     expect(await refused(409, owner, 'POST', '/menu/items', { categoryId: category, name: 'Other', sizes: [{ price: 1, barcode: '8961234' }] })).toContain('Scanned');
   });
 
+  it('keeps stock for each code and size, and lets two companies use the same code', async () => {
+    const paint = async (brand: string, codes: [string, string][]) =>
+      ok(owner, 'POST', '/menu/items', { categoryId: category, name: 'Plastic Emulsion', brand, sizes: codes.flatMap(([code, colour]) => ['Small', 'Large'].map((pack) => ({ code, colour, pack, price: pack === 'Large' ? 4200 : 1150, cost: 100, stock: 2 }))) });
+    const sunrise = await paint('Sunrise', [['401', 'Off White'], ['407', 'Mango Yellow']]);
+    const berger = await paint('Berger', [['407', 'Sea Green']]);
+    const row = async (item: Json, name: string) => ((await ok(owner, 'GET', '/menu')).items as Json[]).find((entry) => entry._id === item._id)!.sizes.find((size: Json) => size.name === name) as Json;
+    const large = await row(sunrise, '407 Mango Yellow · Large');
+    expect(large).toMatchObject({ code: '407', colour: 'Mango Yellow', pack: 'Large', stock: 2 });
+
+    const bill = await sell(salesman, [{ itemId: sunrise._id, sizeId: large._id, qty: 1, price: 4200 }]);
+    expect(bill.items[0]).toMatchObject({ name: 'Sunrise Plastic Emulsion', sizeName: '407 Mango Yellow · Large' });
+    expect((await row(sunrise, '407 Mango Yellow · Large')).stock).toBe(1);
+    expect((await row(sunrise, '407 Mango Yellow · Small')).stock).toBe(2);
+    expect((await row(berger, '407 Sea Green · Large')).stock).toBe(2);
+
+    // One code is one colour within a product.
+    const twice = [{ code: '1', colour: 'Red', pack: 'Small', price: 5 }, { code: '1', colour: 'Blue', pack: 'Small', price: 5 }];
+    expect((await call(owner, 'POST', '/menu/items', { categoryId: category, name: 'Two Colours', sizes: twice })).status).toBe(400);
+
+    // An app from before codes sends only names back: nothing is lost. A new name written by it wins.
+    const old = (sunrise.sizes as Json[]).map(({ _id, name, price }) => ({ _id, name, price }));
+    await ok(owner, 'PATCH', `/menu/items/${sunrise._id}`, { sizes: old });
+    expect(await row(sunrise, '407 Mango Yellow · Large')).toMatchObject({ code: '407', pack: 'Large', stock: 1 });
+    await ok(owner, 'PATCH', `/menu/items/${sunrise._id}`, { sizes: old.map((size, index) => (index ? size : { ...size, name: 'Special' })) });
+    expect((await row(sunrise, 'Special')).code).toBeUndefined();
+
+    // Typed in while billing: with the company it is that company's, without it nobody's shelf is guessed.
+    const typed = (name: string) => sell(owner, [{ newItem: { name, sizeName: '407 Sea Green · Large' }, qty: 1, price: 4200 }]);
+    expect((await typed('berger plastic emulsion')).items[0].itemId).toBe(berger._id);
+    await ok(owner, 'POST', '/menu/items', { categoryId: category, name: 'Plastic Emulsion', brand: 'Brighto', sizes: [{ name: '407 Sea Green · Large', price: 1 }] });
+    const unknown = (await typed('Plastic Emulsion')).items[0].itemId;
+    expect([sunrise._id, berger._id]).not.toContain(unknown);
+    expect((await typed('Plastic Emulsion')).items[0].itemId).toBe(unknown);
+    expect((await row(berger, '407 Sea Green · Large')).stock).toBe(1);
+  });
+
+  it('takes a whole colour card in one product', async () => {
+    const sizes = Array.from({ length: 36 }, (_, index) => ['Small', 'Medium', 'Large'].map((pack) => ({ code: String(401 + index), pack, price: 10 }))).flat();
+    const card = await ok(owner, 'POST', '/menu/items', { categoryId: category, name: 'Card', sizes });
+    expect(card.sizes).toHaveLength(108);
+    expect(card.sizes[0].name).toBe('401 · Small');
+    await ok(owner, 'PATCH', `/menu/items/${card._id}`, { sizes: card.sizes.map((size: Json) => ({ ...size, stock: undefined, price: 12 })) });
+    const log = await ok(owner, 'GET', '/audit?action=menu_item.updated');
+    expect(JSON.stringify(log)).toContain('and 98 more');
+  });
+
   it('takes a product with a history off sale instead of deleting it', async () => {
     const sold = await product('Has history');
     expect(await ok(owner, 'DELETE', `/menu/items/${sold.itemId}`)).toEqual({ hidden: true });
@@ -298,7 +344,7 @@ describe('quick add', () => {
     expect(await sizeOf(first.items[0].itemId)).toMatchObject({ price: 350, cost: 0, stock: -3, name: '24 inch' });
     // Online, retyping a known product is no way around its price.
     await refused(409, salesman, 'POST', '/orders', { items: [{ newItem, qty: 1, price: 10 }] });
-    const log = (await ok(owner, 'GET', '/audit?action=menu_item.quick_added')) as unknown as Json[];
+    const log = ((await ok(owner, 'GET', '/audit?action=menu_item.quick_added')) as unknown as Json[]).filter((entry) => entry.target.label.startsWith('Flexible Pipe'));
     expect(log).toHaveLength(1);
     expect(log[0]!.actor.name).toBe('Salman');
   });

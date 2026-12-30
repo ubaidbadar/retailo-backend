@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import type { ClientSession } from 'mongoose';
 import type { z } from 'zod';
 import { roundQty } from '@shared/quantity';
+import type { SizeParts } from '@shared/size_name';
 import MenuCategory from '../models/menu_category';
 import MenuItem, { type IMenuItem, type IMenuSize } from '../models/menu_item';
 import StockMove from '../models/stock_move';
@@ -36,6 +37,9 @@ function productJson(item: Product, seesCost: boolean) {
     sizes: item.sizes.map((size) => ({
       _id: String(size._id),
       name: size.name,
+      code: size.code || undefined,
+      colour: size.colour || undefined,
+      pack: size.pack || undefined,
       price: size.price,
       stock: roundQty(size.stock),
       minStock: size.minStock,
@@ -74,8 +78,14 @@ async function writeOpening(item: Product, sizes: IMenuSize[], byName: string | 
   if (moves.length) await StockMove.create(moves, { session, ordered: true });
 }
 
+const partsOf = ({ code, colour, pack }: SizeParts): SizeParts => ({ code: code || undefined, colour: colour || undefined, pack: pack || undefined });
+
+/** An app from before codes sends only the name back: the saved code, colour and pack stay, unless it renamed the size. */
+const keptParts = (size: SizeInput, old: IMenuSize) =>
+  partsOf(size.code === undefined && size.colour === undefined && size.pack === undefined && size.name === old.name ? old : size);
+
 const newSize = (size: SizeInput, mayCost: boolean) => ({
-  name: size.name, price: size.price, minStock: size.minStock ?? 0, barcode: size.barcode, stock: roundQty(size.stock ?? 0), cost: mayCost ? (size.cost ?? 0) : 0,
+  name: size.name, ...partsOf(size), price: size.price, minStock: size.minStock ?? 0, barcode: size.barcode, stock: roundQty(size.stock ?? 0), cost: mayCost ? (size.cost ?? 0) : 0,
 });
 
 /** Renumber categories after inserting or moving one. Priority is 1-based. */
@@ -231,7 +241,7 @@ export async function updateMenuItem(c: Context) {
         const old = size._id ? saved.get(size._id) : undefined;
         if (!old) return newSize(size, mayCost);
         const oldPrices = old.price === size.price ? old.oldPrices : [...(old.oldPrices ?? []), { price: old.price, until: at }].slice(-KEEP_OLD_PRICES);
-        return { _id: old._id, name: size.name, price: size.price, minStock: size.minStock ?? old.minStock, barcode: size.barcode, stock: old.stock, cost: mayCost && size.cost !== undefined ? size.cost : old.cost, oldPrices };
+        return { _id: old._id, name: size.name, ...keptParts(size, old), price: size.price, minStock: size.minStock ?? old.minStock, barcode: size.barcode, stock: old.stock, cost: mayCost && size.cost !== undefined ? size.cost : old.cost, oldPrices };
       });
       item.set('sizes', next);
       added = item.sizes.filter((size) => !saved.has(String(size._id))).map((size) => String(size._id));
@@ -241,12 +251,15 @@ export async function updateMenuItem(c: Context) {
     return { item, before };
   });
 
-  const prices = (product: Product) => product.sizes.map((size) => [size.name, `Rs ${size.price}`].filter(Boolean).join(' ')).join(', ');
+  // Only the prices that changed, and not all of a paint's hundred.
+  const was = new Map(before.sizes.map((size) => [String(size._id), size]));
+  const changed = item.sizes.filter((size) => was.has(String(size._id)) && was.get(String(size._id))!.price !== size.price);
+  const prices = (sizes: IMenuSize[]) => sizes.slice(0, 10).map((size) => [size.name, `Rs ${size.price}`].filter(Boolean).join(' ')).join(', ') + (sizes.length > 10 ? ` and ${sizes.length - 10} more` : '');
   await logAudit({
     action: 'menu_item.updated',
     actor: auditActor(c),
     target: { type: 'menu_item', id, label: item.name },
-    changes: prices(before) === prices(item) ? undefined : { before: { price: prices(before) }, after: { price: prices(item) } },
+    changes: changed.length ? { before: { price: prices(changed.map((size) => was.get(String(size._id))!)) }, after: { price: prices(changed) } } : undefined,
   });
   return c.json(productJson(item.toObject(), mayCost));
 }
@@ -311,7 +324,7 @@ export async function stockHistory(c: Context) {
   return c.json(moves.map(({ cost, restaurantId: _restaurant, ...move }) => ({ ...move, _id: String(move._id), ...(withCost && { cost }) })));
 }
 
-/** Many products at once, e.g. from a list. Categories are matched by name; a product with the same name is left as it is. */
+/** Many products at once, e.g. from a list. Categories are matched by name; a product with the same name from the same company is left as it is. */
 export async function bulkMenuImport(c: Context) {
   const { items } = c.get('validatedJson') as z.output<typeof bulkMenuSchema>;
   const mayCost = await seesCost(c);
@@ -322,7 +335,7 @@ export async function bulkMenuImport(c: Context) {
     const skipped: { name: string; reason: string }[] = [];
     const categories = new Map((await MenuCategory.find({}).session(session)).map((category) => [category.name.toLowerCase(), String(category._id)]));
     for (const { category, sizes, ...item } of items) {
-      if (await MenuItem.exists({ name: same(item.name) }).session(session)) {
+      if (await MenuItem.exists({ name: same(item.name), brand: item.brand ? same(item.brand) : { $in: ['', null] } }).session(session)) {
         skipped.push({ name: item.name, reason: 'Already in your products' });
         continue;
       }

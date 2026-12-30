@@ -7,7 +7,11 @@ import jsonOptions from '../utils/json_options';
 /** One size or colour of a product: what is priced, counted and scanned. */
 export interface IMenuSize {
   _id: string;
+  /** What bills call it. With a code, colour or pack it is written from them (shared/size_name). */
   name: string;
+  code?: string;
+  colour?: string;
+  pack?: string;
   /** Selling price for one unit. */
   price: number;
   /** Running average of what one unit cost. 0 until a purchase or the owner sets it. */
@@ -42,6 +46,9 @@ export interface IMenuItem {
 const MenuSizeSchema = new Schema<IMenuSize>(
   {
     name: { type: String, default: '', trim: true },
+    code: { type: String, trim: true },
+    colour: { type: String, trim: true },
+    pack: { type: String, trim: true },
     price: { type: Number, required: true, min: 0 },
     cost: { type: Number, default: 0, min: 0 },
     stock: { type: Number, default: 0 },

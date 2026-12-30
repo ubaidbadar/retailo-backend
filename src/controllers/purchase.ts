@@ -1,4 +1,5 @@
 import type { Context } from 'hono';
+import productTitle from '@shared/product_title';
 import lineTotal, { roundQty, roundRate } from '@shared/quantity';
 import { allowsDecimals } from '@shared/units';
 import MenuItem from '../models/menu_item';
@@ -56,7 +57,7 @@ export async function createPurchase(c: Context) {
       const size = product?.sizes.find((entry) => String(entry._id) === line.sizeId);
       if (!product || !size) throw httpError(400, 'One of the products no longer exists');
       if (!allowsDecimals(product.unit) && !Number.isInteger(line.qty)) throw httpError(400, `"${product.name}" is bought in whole numbers`);
-      return { itemId: line.itemId, sizeId: line.sizeId, name: product.name, sizeName: size.name || undefined, unit: product.unit, qty: roundQty(line.qty), cost: line.cost };
+      return { itemId: line.itemId, sizeId: line.sizeId, name: productTitle(product), sizeName: size.name || undefined, unit: product.unit, qty: roundQty(line.qty), cost: line.cost };
     });
     const subtotal = items.reduce((sum, item) => sum + lineTotal({ price: item.cost, qty: item.qty }), 0);
     const discount = Math.min(body.discount, subtotal);

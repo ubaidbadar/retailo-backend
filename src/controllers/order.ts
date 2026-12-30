@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { ClientSession, PipelineStage } from 'mongoose';
 import { allowsDecimals } from '@shared/units';
+import productTitle from '@shared/product_title';
 import lineTotal, { roundQty } from '@shared/quantity';
 import Order, { type IOrder, type IOrderItem, type IOrderCustomer, type IOrderReturn } from '../models/order';
 import MenuItem, { type IMenuItem, type IMenuSize } from '../models/menu_item';
@@ -340,16 +341,28 @@ function priceAt(size: IMenuSize, at: number): number {
 
 const NEW_ITEMS_CATEGORY = 'New items';
 
+/** The one product of this name that has this size, or none when several companies' could be meant. */
+async function namedProduct(name: string, size: string, session: ClientSession) {
+  const typed = name.trim().toLowerCase();
+  const same = new RegExp(`^${escapeRegex(size.trim())}$`, 'i');
+  const products = await MenuItem.find({ hidden: false, sizes: { $elemMatch: { name: same } }, $expr: { $gte: [{ $indexOfCP: [{ $literal: typed }, { $toLower: '$name' }] }, 0] } }).session(session);
+  const full = products.filter((item) => item.brand && productTitle(item).toLowerCase() === typed);
+  if (full.length) return full.length === 1 ? full[0]! : null;
+  const plain = products.filter((item) => item.name.toLowerCase() === typed);
+  return plain.length === 1 ? plain[0]! : (plain.find((item) => !item.brand) ?? null);
+}
+
 /**
  * A product typed in while billing: the same name and size (or barcode) as one already saved is that product, so two
- * offline counters adding "Flexible Pipe 24 inch" make one. Otherwise it is saved now, with no cost and no stock; the
+ * offline counters adding "Flexible Pipe 24 inch" make one. When several companies make it, the one typed with its
+ * company's name is meant; a name alone is never taken off some company's shelf by guess. Otherwise it is saved now, with no cost and no stock; the
  * owner finishes it later.
  */
 async function quickAdd(newItem: NonNullable<OrderCreate['items'][number]['newItem']>, price: number, session: ClientSession) {
   const same = (text: string) => new RegExp(`^${escapeRegex(text.trim())}$`, 'i');
   const known =
     (newItem.barcode && (await MenuItem.findOne({ 'sizes.barcode': newItem.barcode }).session(session))) ||
-    (await MenuItem.findOne({ name: same(newItem.name), sizes: { $elemMatch: { name: same(newItem.sizeName) } }, hidden: false }).session(session));
+    (await namedProduct(newItem.name, newItem.sizeName, session));
   if (known) {
     const size = known.sizes.find((entry) => newItem.barcode && entry.barcode === newItem.barcode) ?? known.sizes.find((entry) => same(newItem.sizeName).test(entry.name))!;
     return { item: known, size, created: false };
@@ -416,7 +429,7 @@ async function priceLines({ items, at, offline, mayChangePrice, mayQuickAdd, ses
     if (price !== listed && priceKnown && !mayChangePrice) throw httpError(409, `The price of "${item.name}" is now Rs ${size.price}. Take it off the bill and add it again.`);
     lines.push({
       itemId: String(item._id),
-      name: item.name,
+      name: productTitle(item),
       sizeId: String(size._id),
       sizeName: size.name || undefined,
       unit: item.unit,

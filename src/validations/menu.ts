@@ -1,10 +1,15 @@
 import { z } from 'zod';
+import sizeName, { colourName } from '@shared/size_name';
 import { UNIT_VALUES } from '@shared/units';
 import { qtyField, rateField } from './order';
 
 const sizeFields = {
   _id: z.string().optional(),
-  name: z.string().trim().max(40).default(''),
+  name: z.string().trim().max(90).default(''),
+  /** For a product in colours or codes. Left out by an app that does not know them: then the saved ones stay. */
+  code: z.string().trim().max(20).optional(),
+  colour: z.string().trim().max(40).optional(),
+  pack: z.string().trim().max(20).optional(),
   price: rateField,
   minStock: z.coerce.number().min(0).max(1_000_000).optional(),
   barcode: z.string().trim().max(60).nullish().transform((code) => code || undefined),
@@ -13,19 +18,25 @@ const sizeFields = {
   /** What is on the shelf now; only when the size is new. Later it is counted or bought. */
   stock: z.coerce.number().finite().min(0).max(1_000_000).optional(),
 };
-export const menuSizeSchema = z.object(sizeFields);
+export const menuSizeSchema = z.object(sizeFields).transform((size) => ({ ...size, name: sizeName(size) || size.name }));
 
 const sizes = z
   .array(menuSizeSchema)
   .min(1, 'Add at least one price')
-  .max(100, 'Up to 100 sizes or colours in one product')
+  .max(500, 'Up to 500 sizes and colours in one product')
   .superRefine((list, ctx) => {
     const seen = new Set<string>();
+    const colours = new Map<string, string>();
     list.forEach((size, index) => {
       const key = size.name.toLowerCase();
       if (list.length > 1 && !size.name) ctx.addIssue({ code: 'custom', path: [index, 'name'], message: 'Name this size or colour' });
       else if (seen.has(key)) ctx.addIssue({ code: 'custom', path: [index, 'name'], message: 'Two sizes have this name' });
       seen.add(key);
+      if (!size.code) return;
+      const code = size.code.toLowerCase();
+      const colour = colourName(size).toLowerCase();
+      if ((colours.get(code) ?? colour) !== colour) ctx.addIssue({ code: 'custom', path: [index, 'code'], message: `Code ${size.code} is used for two colours` });
+      colours.set(code, colour);
     });
     const codes = list.map((size) => size.barcode).filter(Boolean);
     if (new Set(codes).size !== codes.length) ctx.addIssue({ code: 'custom', path: [0, 'barcode'], message: 'Two sizes have the same barcode' });
