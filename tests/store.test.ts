@@ -165,6 +165,31 @@ describe('products', () => {
     expect(inch).toBeTruthy();
   });
 
+  it('imports a list, and leaves products it has as they are or takes their prices and new sizes', async () => {
+    const list = (price: number, more: Json[] = []) => [
+      { category: 'Imported Paints', name: 'Imported Enamel', brand: 'Rangeen', sizes: [{ code: '407', colour: 'Mango', pack: 'Gallon', price, stock: 5 }, ...more] },
+      { category: 'imported paints', name: 'Imported Tape', unit: 'roll', sizes: [{ price: 40, barcode: 'IMP-1' }] },
+    ];
+    expect(await ok(owner, 'POST', '/menu/bulk', { items: list(3600) })).toEqual({ added: 2, updated: 0, unchanged: 0, skipped: [] });
+    const menu = await ok(owner, 'GET', '/menu');
+    const made = (menu.categories as Json[]).filter((entry) => entry.name.toLowerCase() === 'imported paints');
+    expect(made).toHaveLength(1);
+    const enamel = async () => ((await ok(owner, 'GET', '/menu')).items as Json[]).find((item) => item.name === 'Imported Enamel')!;
+    expect((await enamel()).categoryId).toBe(made[0]!._id);
+
+    expect(await ok(owner, 'POST', '/menu/bulk', { items: list(3900) })).toMatchObject({ added: 0, unchanged: 2 });
+    expect((await enamel()).sizes[0]).toMatchObject({ price: 3600, stock: 5 });
+
+    const more = [{ code: '405', colour: 'Sky', pack: 'Gallon', price: 3700, stock: 2 }];
+    expect(await ok(owner, 'POST', '/menu/bulk', { items: list(3900, more), onExisting: 'update' })).toMatchObject({ added: 0, updated: 1, unchanged: 1, skipped: [] });
+    expect((await enamel()).sizes).toMatchObject([{ price: 3900, stock: 5 }, { name: '405 Sky · Gallon', price: 3700, stock: 2 }]);
+
+    // One that cannot be saved does not stop the others.
+    const mixed = [{ category: 'Imported Paints', name: 'Same Barcode', sizes: [{ price: 1, barcode: 'IMP-1' }] }, { category: 'Imported Paints', name: 'Fine', sizes: [{ price: 1 }] }];
+    expect(await ok(owner, 'POST', '/menu/bulk', { items: mixed })).toMatchObject({ added: 1, skipped: [{ name: 'Same Barcode', reason: '"Imported Tape" already has this barcode' }] });
+    expect((await call(salesman, 'POST', '/menu/bulk', { items: mixed })).status).toBe(403);
+  });
+
   it('refuses the same barcode twice and says which product has it', async () => {
     await product('Scanned', { barcode: '8961234' });
     expect(await refused(409, owner, 'POST', '/menu/items', { categoryId: category, name: 'Other', sizes: [{ price: 1, barcode: '8961234' }] })).toContain('Scanned');

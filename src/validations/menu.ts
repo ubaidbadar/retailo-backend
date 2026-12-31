@@ -20,7 +20,7 @@ const sizeFields = {
 };
 export const menuSizeSchema = z.object(sizeFields).transform((size) => ({ ...size, name: sizeName(size) || size.name }));
 
-const sizes = z
+export const sizesSchema = z
   .array(menuSizeSchema)
   .min(1, 'Add at least one price')
   .max(500, 'Up to 500 sizes and colours in one product')
@@ -56,7 +56,7 @@ export const menuItemSchema = z.object({
   unit: z.enum(UNIT_VALUES).default('pc'),
   description: z.string().trim().max(200).default(''),
   photo: z.string().optional().nullable(),
-  sizes,
+  sizes: sizesSchema,
   details: details.optional(),
   hidden: z.boolean().default(false),
 });
@@ -69,7 +69,7 @@ export const menuItemUpdateSchema = z.object({
   unit: z.enum(UNIT_VALUES).optional(),
   description: z.string().trim().max(200).optional(),
   photo: z.string().optional().nullable(),
-  sizes: sizes.optional(),
+  sizes: sizesSchema.optional(),
   details: details.optional(),
   hidden: z.boolean().optional(),
 });
@@ -113,11 +113,14 @@ export const bulkMenuSchema = z.object({
         name: z.string().trim().min(1).max(80),
         brand: z.string().trim().max(60).default(''),
         unit: z.enum(UNIT_VALUES).default('pc'),
-        sizes,
+        description: z.string().trim().max(200).default(''),
+        sizes: sizesSchema,
       })
     )
     .min(1)
     .max(1000),
+  /** What to do with a product the store already has: nothing, or take its prices and new sizes. Its stock never changes. */
+  onExisting: z.enum(['skip', 'update']).default('skip'),
 });
 
 export default menuItemSchema;

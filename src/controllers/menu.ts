@@ -15,7 +15,7 @@ import httpError from '../utils/http_error';
 import runInTransaction from '../utils/transaction';
 import { toObjectId } from '../utils/auth_users';
 import storePhoto from '../utils/store_photo';
-import type { bulkMenuSchema, menuItemSchema, menuItemUpdateSchema, menuSizeSchema, stockCountSchema } from '../validations/menu';
+import { sizesSchema, type bulkMenuSchema, type menuItemSchema, type menuItemUpdateSchema, type menuSizeSchema, type stockCountSchema } from '../validations/menu';
 
 type SizeInput = z.output<typeof menuSizeSchema>;
 type Product = Omit<IMenuItem, '_id'> & { _id?: unknown };
@@ -88,6 +88,10 @@ const keptParts = (size: SizeInput, old: IMenuSize) =>
 const newSize = (size: SizeInput, mayCost: boolean) => ({
   name: size.name, ...partsOf(size), price: size.price, minStock: size.minStock ?? 0, barcode: size.barcode, stock: roundQty(size.stock ?? 0), cost: mayCost ? (size.cost ?? 0) : 0,
 });
+
+/** The old prices of a size that now costs `price`. */
+const oldPricesOf = (old: IMenuSize, price: number, at: string) =>
+  old.price === price ? old.oldPrices : [...(old.oldPrices ?? []), { price: old.price, until: at }].slice(-KEEP_OLD_PRICES);
 
 /** Renumber categories after inserting or moving one. Priority is 1-based. */
 async function reorderCategories(categoryId: string, priority: number, session?: ClientSession) {
@@ -241,8 +245,7 @@ export async function updateMenuItem(c: Context) {
       const next = sizes.map((size) => {
         const old = size._id ? saved.get(size._id) : undefined;
         if (!old) return newSize(size, mayCost);
-        const oldPrices = old.price === size.price ? old.oldPrices : [...(old.oldPrices ?? []), { price: old.price, until: at }].slice(-KEEP_OLD_PRICES);
-        return { _id: old._id, name: size.name, ...keptParts(size, old), price: size.price, minStock: size.minStock ?? old.minStock, barcode: size.barcode, stock: old.stock, cost: mayCost && size.cost !== undefined ? size.cost : old.cost, oldPrices };
+        return { _id: old._id, name: size.name, ...keptParts(size, old), price: size.price, minStock: size.minStock ?? old.minStock, barcode: size.barcode, stock: old.stock, cost: mayCost && size.cost !== undefined ? size.cost : old.cost, oldPrices: oldPricesOf(old, size.price, at) };
       });
       item.set('sizes', next);
       added = item.sizes.filter((size) => !saved.has(String(size._id))).map((size) => String(size._id));
@@ -325,22 +328,71 @@ export async function stockHistory(c: Context) {
   return c.json(moves.map(({ cost, restaurantId: _restaurant, ...move }) => ({ ...move, _id: String(move._id), ...(withCost && { cost }) })));
 }
 
-/** Many products at once, e.g. from a list. Categories are matched by name; a product with the same name from the same company is left as it is. */
+/** The product another one's barcode is on, or nothing. */
+async function barcodeOwner(sizes: SizeInput[], selfId: string | undefined, session: ClientSession) {
+  try {
+    await checkBarcodes(sizes, selfId, session);
+  } catch (error) {
+    if ((error as { status?: number }).status !== 409) throw error;
+    return (error as Error).message;
+  }
+}
+
+/**
+ * Many products at once, from a file. Categories are matched by name and made when new. A product with the same name from
+ * the same company is already there: it is left as it is, or takes the file's prices and new sizes. One that cannot be
+ * saved is skipped with the reason, and the others are still saved.
+ */
 export async function bulkMenuImport(c: Context) {
-  const { items } = c.get('validatedJson') as z.output<typeof bulkMenuSchema>;
+  const { items, onExisting } = c.get('validatedJson') as z.output<typeof bulkMenuSchema>;
   const mayCost = await seesCost(c);
   const byName = c.get('user')?.name as string | undefined;
+  const at = new Date().toISOString();
   const same = (text: string) => new RegExp(`^${escapeRegex(text)}$`, 'i');
   const result = await runInTransaction(async (session) => {
     let added = 0;
+    let updated = 0;
+    let unchanged = 0;
     const skipped: { name: string; reason: string }[] = [];
     const categories = new Map((await MenuCategory.find({}).session(session)).map((category) => [category.name.toLowerCase(), String(category._id)]));
     for (const { category, sizes, ...item } of items) {
-      if (await MenuItem.exists({ name: same(item.name), brand: item.brand ? same(item.brand) : { $in: ['', null] } }).session(session)) {
-        skipped.push({ name: item.name, reason: 'Already in your products' });
+      const saved = await MenuItem.findOne({ name: same(item.name), brand: item.brand ? same(item.brand) : { $in: ['', null] } }).session(session);
+      if (saved) {
+        if (onExisting === 'skip') {
+          unchanged++;
+          continue;
+        }
+        const fresh: SizeInput[] = [];
+        for (const size of sizes) {
+          const old = saved.sizes.find((entry) => entry.name.toLowerCase() === size.name.toLowerCase()) ?? saved.sizes.find((entry) => size.barcode && entry.barcode === size.barcode);
+          if (!old) fresh.push(size);
+          else if (old.price !== size.price) {
+            old.oldPrices = oldPricesOf(old, size.price, at);
+            old.price = size.price;
+          }
+        }
+        const all = [...saved.toObject().sizes.map(({ name, code, colour, pack, price, barcode }) => ({ name, code, colour, pack, price, barcode })), ...fresh];
+        const problem = fresh.length ? (sizesSchema.safeParse(all).error?.issues[0]?.message ?? (await barcodeOwner(fresh, String(saved._id), session))) : undefined;
+        if (problem) {
+          skipped.push({ name: item.name, reason: problem });
+          continue;
+        }
+        if (!fresh.length && !saved.isModified()) {
+          unchanged++;
+          continue;
+        }
+        const before = saved.sizes.length;
+        if (fresh.length) saved.set('sizes', [...saved.sizes, ...fresh.map((size) => newSize(size, mayCost))]);
+        await saved.save({ session });
+        await writeOpening(saved, saved.sizes.slice(before), byName, session);
+        updated++;
         continue;
       }
-      await checkBarcodes(sizes, undefined, session);
+      const taken = await barcodeOwner(sizes, undefined, session);
+      if (taken) {
+        skipped.push({ name: item.name, reason: taken });
+        continue;
+      }
       let categoryId = categories.get(category.toLowerCase());
       if (!categoryId) {
         const [created] = await MenuCategory.create([{ name: category, sortOrder: categories.size }], { session });
@@ -351,9 +403,11 @@ export async function bulkMenuImport(c: Context) {
       await writeOpening(created!, created!.sizes, byName, session);
       added++;
     }
-    return { added, skipped };
+    return { added, updated, unchanged, skipped };
   });
-  await logAudit({ action: 'menu.imported', actor: auditActor(c), target: { type: 'menu', label: `${result.added} products` } });
+  if (result.added || result.updated) {
+    await logAudit({ action: 'menu.imported', actor: auditActor(c), target: { type: 'menu', label: [result.added && `${result.added} products added`, result.updated && `${result.updated} products updated`].filter(Boolean).join(', ') } });
+  }
   return c.json(result, 201);
 }
 
